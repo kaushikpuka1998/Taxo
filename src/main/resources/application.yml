@@ -1,0 +1,8 @@
+server:
+  port: 8081
+
+sandbox:
+  base-url: https://api.sandbox.co.in      # use https://test-api.sandbox.co.in for the test env
+  api-key: ${SANDBOX_API_KEY}              # never hardcode — env vars / secrets manager
+  api-secret: ${SANDBOX_API_SECRET}
+  api-version: "1.0"

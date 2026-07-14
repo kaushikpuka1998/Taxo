@@ -110,10 +110,70 @@ Upstream error bodies are logged but never leaked to clients.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    Client([API Client])
+
+    subgraph app["Tax API · Spring Boot · :8081"]
+        direction LR
+        subgraph controllers["Controllers /api/v1"]
+            KC[KycController]
+            MC[McaController]
+            TC[TdsController]
+            EC[EntityLockerController]
+        end
+        subgraph services["Services"]
+            KS[KycService]
+            MS[McaService]
+            TS[TdsService]
+            ES[EntityLockerService]
+        end
+        SAC[SandboxApiClient<br/>auth injection · 401 retry<br/>error translation]
+        AUTH[SandboxAuthClient<br/>JWT cache 24h<br/>refresh 5 min early]
+        GEH[GlobalExceptionHandler]
+    end
+
+    SB[(Sandbox API<br/>api.sandbox.co.in)]
+
+    Client -->|REST/JSON| controllers
+    KC --> KS
+    MC --> MS
+    TC --> TS
+    EC --> ES
+    KS & MS & TS & ES --> SAC
+    SAC -->|Bearer token| SB
+    SAC -.->|get/refresh token| AUTH
+    AUTH -->|POST /authenticate| SB
+    SAC -.->|SandboxApiException| GEH
+    GEH -.->|sanitized error| Client
 ```
-Controller  →  Service  →  SandboxApiClient  →  Sandbox API
-                               │
-                          SandboxAuthClient (token cache)
+
+### EntityLocker consent flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User (authorized rep)
+    participant C as Your App
+    participant T as Tax API
+    participant S as Sandbox
+    participant E as EntityLocker (Govt)
+
+    C->>T: POST /api/v1/entitylocker/sessions
+    T->>S: POST /kyc/entitylocker/sessions/init
+    S-->>T: authorization_url + session_id
+    T-->>C: authorization_url + session_id
+    C->>U: redirect to authorization_url
+    U->>E: login & grant consent
+    E-->>C: redirect back (redirect_url)
+    loop until status = succeeded
+        C->>T: GET /sessions/{id}/status
+        T->>S: GET status
+    end
+    C->>T: GET /sessions/{id}/documents/{docType}
+    T->>S: fetch document
+    S-->>T: pre-signed S3 URLs
+    T-->>C: download links (valid ~60 min)
 ```
 
 - `SandboxAuthClient` — calls `/authenticate`, caches the JWT in memory for 24h, refreshes 5 min early; thread-safe. For multi-instance deployments move the cache to Redis.
